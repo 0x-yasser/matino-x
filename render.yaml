@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: estral-console
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: "pip install -r console/requirements.txt"
+    startCommand: "cd console && gunicorn --bind 0.0.0.0:$PORT app:app"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.0"
+      - key: SITE_PASSWORD
+        sync: false
+      - key: SITE_SECRET
+        sync: false
+      - key: GH_TOKEN
+        sync: false
+      - key: REPO_SLUG
+        value: "0x-yasser/matino-x"
+      - key: REPO_BRANCH
+        value: "main"
+      - key: SITE_COOKIE_SECURE
+        value: "true"
+      - key: FIREBASE_PROJECT_ID
+        value: "baypass-x-dbabb"
+      - key: FIREBASE_API_KEY
+        sync: false

@@ -1,0 +1,181 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESTRAL · secure console</title>
+<style>:root{color-scheme:dark}*{box-sizing:border-box}body{background:#050505;color:#f3f3f3;font-family:system-ui;margin:0;padding:0 18px 60px}header{display:flex;gap:14px;padding:18px 0;border-bottom:1px solid #ffffff18}header h1{font-size:20px;margin:0}header span{color:#777;font-size:12px}nav{display:flex;gap:16px;flex-wrap:wrap;border-bottom:1px solid #ffffff18;padding-bottom:12px;margin-bottom:18px}nav button{background:none;border:0;color:#888;font-weight:800;font-size:12px;cursor:pointer}nav button.on{color:#fff;border-bottom:2px solid #fff}.card{background:#0c0c0c;border:1px solid #ffffff14;border-radius:16px;padding:20px;margin-bottom:16px}h2{font-size:13px;margin:0 0 12px;letter-spacing:1px}label{display:block;color:#888;font-size:11px;font-weight:800;margin:12px 0 6px}input,select,textarea{width:100%;background:#111;color:#fff;border:1px solid #333;border-radius:10px;padding:12px;font-family:inherit}button.act{width:100%;background:#fff;color:#000;border:0;border-radius:10px;padding:13px;font-weight:800;cursor:pointer;margin-top:14px}button.mini{background:#1a1a1a;color:#ddd;border:1px solid #333;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700;font-size:11px}button.del{background:#3a1111;color:#f66;border:1px solid #f664;border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:800;font-size:11px}pre{white-space:pre-wrap;word-break:break-all;background:#0a0a0a;padding:12px;border-radius:10px;color:#0f0;font-size:12px;min-height:40px}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff10;padding:10px 0}.badge{display:inline-block;width:max-content;background:#143d1a;color:#7CFC7C;border:1px solid #2d6a36;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:800;letter-spacing:.5px}#login{position:fixed;inset:0;background:#050505;z-index:999;display:flex;align-items:center;justify-content:center;padding:20px}#login .box{width:100%;max-width:360px;background:#0d0d0d;border:1px solid #ffffff1a;border-radius:18px;padding:28px;text-align:center}#login h1{font-size:22px;margin:0}#login p{color:#888;font-size:12px;margin:6px 0 18px}#login button{width:100%;background:#fff;color:#000;border:0;border-radius:10px;padding:14px;font-weight:800;cursor:pointer}.err{color:#f66;font-size:12px;min-height:16px;margin-top:10px}.muted{color:#777;font-size:11px}</style></head><body>
+<div id="login"><div class="box"><h1>ESTRAL</h1><p>secure console · password</p><input id="pass" type="password" placeholder="Password" autofocus><input id="totp" type="text" inputmode="numeric" placeholder="2FA code (if enabled)" style="margin-top:10px"><button id="enter">ENTER</button><div class="err" id="lerr"></div></div></div>
+<header><h1>ESTRAL</h1><span>secure console</span><button class="mini" id="logout" style="margin-left:auto">LOGOUT</button></header>
+<nav id="nav"><button data-t="files" class="on">📁 SERVER FILE</button><button data-t="keys">🔑 SERVER KEY</button><button data-t="windows">▢ WINDOWS</button><button data-t="control">⚑ APP CONTROL</button><button data-t="audit">🛡 AUDIT</button></nav>
+<div id="tab-files"><div class="card"><h2>UPLOAD PACKAGE</h2><small class="muted">Files go to BundledFiles on GitHub; the app sees them within seconds.</small><label>FILE (.3105)</label><input id="file" type="file"><label>FILE NAME (you type it)</label><input id="fname" placeholder="e.g. C1PH3R KSL"><small class="muted">Final name becomes: CATEGORY_VARIANT_name.3105</small><label>COMMENT (shows in app)</label><input id="fcomment" placeholder="e.g. strong aim / aim lock ..."><label>CATEGORY</label><select id="cat"><option>-auto-</option><option>AIM</option><option>HOLOGRAM</option><option>SKIN</option><option>MISC</option></select><label>VARIANT</label><select id="var"><option>NORMAL</option><option>MAX</option></select><button class="act" id="upload">UPLOAD</button></div><div class="card"><h2>BUNDLED FILES</h2><div id="flist">Loading…</div></div></div>
+<div id="tab-keys" style="display:none"><div class="card"><h2>SERVER KEY</h2><label>KEY NAME</label><input id="kname" placeholder="key name"><label>PACKAGE</label><input id="kpackage" placeholder="ESTRAL"><label>DURATION</label><input id="kduration" placeholder="Lifetime"><label>STATUS</label><select id="kstatus"><option>Active</option><option>Disabled</option></select><button class="act" id="kadd">ADD / EDIT KEY</button><div id="klist" style="margin-top:16px"></div></div></div>
+<div id="tab-windows" style="display:none"><div class="card"><h2>ADD / EDIT WINDOW</h2><label>TITLE</label><input id="wtitle" placeholder="window title"><label>CONTENT</label><textarea id="wcontent" rows="4" placeholder="note text"></textarea><button class="act" id="wsave">SAVE WINDOW</button></div><div class="card"><h2>WINDOWS</h2><div id="wlist">Loading…</div></div></div>
+<div id="tab-control" style="display:none"><div class="card"><h2>APP CONTROL</h2><pre id="cjson">—</pre></div></div>
+<div id="tab-audit" style="display:none"><div class="card"><h2>AUDIT</h2><pre id="audit">—</pre></div></div>
+<pre id="log">Ready.</pre>
+<script>
+(function(){
+"use strict";
+var API=null, CSRF=null;
+var $=function(id){return document.getElementById(id)};
+var log=function(s){$("log").textContent+=s+"\n"};
+var esc=function(s){return String(s==null?"":s).replace(/</g,"&lt;")};
+
+async function resolveAPI(){
+  // When hosted statically (e.g. GitHub Pages), SITE_URL.txt next to this
+  // file holds the console's public URL, published by the host workflow.
+  try{
+    var r=await fetch("SITE_URL.txt",{cache:"no-store"});
+    if(r.ok){var t=(await r.text()).trim();if(/^https?:\/\//.test(t))return t.replace(/\/+$/,"")+"/api";}
+  }catch(e){}
+  return "/api"; // same-origin fallback (e.g. served by the console itself)
+}
+
+async function api(path,opts){
+  opts=opts||{};
+  var headers={"Accept":"application/json"};
+  if(opts.json){headers["Content-Type"]="application/json";}
+  if(CSRF&&opts.method&&opts.method!=="GET")headers["X-CSRF-Token"]=CSRF;
+  var r=await fetch(API+path,{method:opts.method||"GET",credentials:"include",headers:headers,body:opts.body});
+  if(r.status===401){showLogin();throw new Error("auth");}
+  if(r.status===403&&opts.retry!==false){var me=await fetch(API+"/me",{credentials:"include"});if(me.ok){var j=await me.json();if(j.ok&&j.csrf){CSRF=j.csrf;opts.retry=false;return api(path,opts);}}showLogin();throw new Error("csrf");}
+  var j=null;try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error((j&&j.error)||("HTTP "+r.status));
+  return j;
+}
+function post(path,obj){return api(path,{method:"POST",json:true,body:JSON.stringify(obj||{})});}
+function showLogin(){$("login").style.display="flex"}
+function hideLogin(){$("login").style.display="none"}
+
+$("enter").onclick=async function(){
+  $("lerr").textContent="";
+  try{
+    var j=await post("/login",{password:$("pass").value,totp:$("totp").value.trim()});
+    if(j.ok&&j.csrf){CSRF=j.csrf;hideLogin();refresh();}else{$("lerr").textContent=j.error==="totp"?"Wrong 2FA code.":j.error==="rate_limited"?"Too many attempts.":"Wrong password.";}
+  }catch(e){$("lerr").textContent="Cannot reach console API.";}
+};
+$("pass").addEventListener("keydown",function(e){if(e.key==="Enter")$("enter").click()});
+$("totp").addEventListener("keydown",function(e){if(e.key==="Enter")$("enter").click()});
+$("logout").onclick=async function(){try{await post("/logout",{})}catch(e){}CSRF=null;showLogin()};
+
+document.querySelectorAll("#nav button").forEach(function(b){
+  b.onclick=function(){
+    document.querySelectorAll("#nav button").forEach(function(x){x.classList.remove("on")});
+    b.classList.add("on");
+    ["files","keys","windows","control","audit"].forEach(function(t){$("tab-"+t).style.display=(t===b.dataset.t?"block":"none")});
+    if(b.dataset.t==="windows")loadWindows();
+    if(b.dataset.t==="control")loadControl();
+    if(b.dataset.t==="audit")loadAudit();
+    if(b.dataset.t==="keys")loadKeys();
+  };
+});
+
+async function refresh(){loadFiles();loadKeys();}
+
+async function loadFiles(){
+  try{
+    var j=await api("/files");
+    var el=$("flist");el.innerHTML="";
+    if(!j.files||!j.files.length){el.textContent="No packages yet.";return;}
+    j.files.forEach(function(f){
+      var row=document.createElement("div");row.className="row";
+      row.innerHTML='<span style="display:flex;flex-direction:column;gap:4px"><b>'+esc(f.display||f.name)+'</b>'+(f.display?'<small class="muted">'+esc(f.name)+'</small>':'')+(f.comment?'<span class="badge">'+esc(f.comment)+'</span>':'')+'</span><span><button class="mini meta">COMMENT / NAME</button> <button class="mini del">DELETE</button></span>';
+      row.querySelector(".meta").onclick=async function(){
+        var c=prompt("Comment for "+f.name+":",f.comment||"");if(c===null)return;
+        var d=prompt("Display name (shown in app):",f.display||"");if(d===null)return;
+        try{var r=await post("/files/meta",{name:f.name,comment:c,display_name:d});log(r.ok?"Saved: "+f.name:"Save failed");}catch(e){log("Save failed: "+e.message)}
+        loadFiles();
+      };
+      row.querySelector(".del").onclick=async function(){
+        if(!confirm("Delete "+f.name+"?"))return;
+        try{var r=await post("/files/delete",{name:f.name});log(r.ok?"DELETED "+f.name:"Delete failed");}catch(e){log("Delete failed: "+e.message)}
+        loadFiles();
+      };
+      el.appendChild(row);
+    });
+  }catch(e){if(e.message!=="auth"&&e.message!=="csrf")$("flist").textContent="Failed to load files.";}
+}
+
+$("file").onchange=function(){var f=$("file").files[0];$("fname").value=f?f.name.replace(/\.3105$/i,""):""};
+$("upload").onclick=async function(){
+  var f=$("file").files[0];if(!f){log("Pick a file.");return;}
+  var fd=new FormData();
+  fd.append("file",f);
+  fd.append("name",($("fname").value||f.name).replace(/\.3105$/i,""));
+  fd.append("category",$("cat").value);
+  fd.append("variant",$("var").value);
+  fd.append("comment",$("fcomment").value.trim());
+  log("Uploading "+f.name+"…");
+  try{
+    var r=await api("/files/upload",{method:"POST",body:fd});
+    log(r.ok?("UPLOADED "+r.name):"Upload failed");
+    if(r.ok){$("file").value="";$("fname").value="";$("fcomment").value="";loadFiles();}
+  }catch(e){log("Upload failed: "+e.message);}
+};
+
+async function loadKeys(){
+  try{
+    var j=await api("/keys");
+    var el=$("klist");el.innerHTML="";
+    if(!j.keys||!j.keys.length){el.textContent="No keys.";return;}
+    j.keys.forEach(function(k){
+      var row=document.createElement("div");row.className="row";
+      var st=k.status||"Active";
+      row.innerHTML='<span><b>'+esc(k.key||k.id)+'</b><br><small class="muted">'+esc(k.package||"")+' · '+esc(k.duration||"")+' · '+esc(st)+'</small></span><span><button class="mini tog">'+(st==="Active"?"DISABLE":"ENABLE")+'</button> <button class="mini del">DELETE</button></span>';
+      row.querySelector(".tog").onclick=async function(){
+        try{await post("/keys/status",{doc_id:k.id,status:st==="Active"?"Disabled":"Active"});loadKeys();}catch(e){log("Failed: "+e.message)}
+      };
+      row.querySelector(".del").onclick=async function(){
+        if(!confirm("Delete key "+(k.key||k.id)+"?"))return;
+        try{await post("/keys/delete",{doc_id:k.id});loadKeys();}catch(e){log("Failed: "+e.message)}
+      };
+      el.appendChild(row);
+    });
+  }catch(e){if(e.message!=="auth"&&e.message!=="csrf")$("klist").textContent="Failed to load keys.";}
+}
+$("kadd").onclick=async function(){
+  var key=$("kname").value.trim();if(!key){log("Enter a key.");return;}
+  try{
+    var r=await post("/keys/save",{key:key,package:$("kpackage").value.trim(),duration:$("kduration").value.trim(),status:$("kstatus").value});
+    log(r.ok?"KEY saved: "+key:"Key save failed");
+    if(r.ok){$("kname").value="";loadKeys();}
+  }catch(e){log("Key save failed: "+e.message);}
+};
+
+async function loadWindows(){
+  try{
+    var j=await api("/windows");
+    var el=$("wlist");el.innerHTML="";
+    if(!j.windows||!j.windows.length){el.textContent="No windows.";return;}
+    j.windows.forEach(function(w){
+      var row=document.createElement("div");row.className="row";
+      row.innerHTML='<span style="display:flex;flex-direction:column;gap:4px"><b>'+esc(w.title)+'</b><small class="muted">'+esc(w.content||"")+'</small></span><span><button class="mini edit">EDIT</button> <button class="mini del">DELETE</button></span>';
+      row.querySelector(".edit").onclick=function(){$("wtitle").value=w.title;$("wcontent").value=w.content||"";window.scrollTo({top:0,behavior:"smooth"})};
+      row.querySelector(".del").onclick=async function(){
+        if(!confirm("Delete window "+w.title+"?"))return;
+        try{await post("/windows/delete",{title:w.title});loadWindows();}catch(e){log("Failed: "+e.message)}
+      };
+      el.appendChild(row);
+    });
+  }catch(e){if(e.message!=="auth"&&e.message!=="csrf")$("wlist").textContent="Failed to load windows.";}
+}
+$("wsave").onclick=async function(){
+  var t=$("wtitle").value.trim();if(!t){log("Give the window a title.");return;}
+  try{var r=await post("/windows/save",{title:t,content:$("wcontent").value});log(r.ok?"Saved: "+t:"Save failed");if(r.ok){$("wtitle").value="";$("wcontent").value="";loadWindows();}}catch(e){log("Save failed: "+e.message)}
+};
+
+async function loadControl(){
+  try{var j=await api("/control");$("cjson").textContent=JSON.stringify(j.control,null,2)}
+  catch(e){if(e.message!=="auth"&&e.message!=="csrf")$("cjson").textContent="Failed to load.";}
+}
+async function loadAudit(){
+  try{var j=await api("/audit");$("audit").textContent=(j.lines||[]).join("\n")||"No entries."}
+  catch(e){if(e.message!=="auth"&&e.message!=="csrf")$("audit").textContent="Failed to load.";}
+}
+
+(async function(){
+  API=await resolveAPI();
+  try{
+    var me=await fetch(API+"/me",{credentials:"include"});
+    if(me.ok){var j=await me.json();if(j.ok&&j.csrf){CSRF=j.csrf;hideLogin();refresh();return;}}
+  }catch(e){}
+  showLogin();
+})();
+})();
+</script></body></html>

@@ -1,0 +1,96 @@
+name: Host MATINO Console
+
+on:
+  workflow_dispatch:
+
+# Only one tunnel should own SITE_URL.txt at a time. Old runs sleep for 4h
+# to keep their tunnel alive; a newer run must cancel them, otherwise two
+# tunnels race to publish the URL and the site serves an outdated console.
+concurrency:
+  group: matino-x-host-site
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: pip install -r console/requirements.txt
+
+      - name: Get cloudflared
+        run: |
+          curl -fsSL --retry 5 --retry-delay 3 -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          ./cloudflared --version
+
+      - name: Start site and tunnel
+        working-directory: console
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          SITE_SECRET: ${{ secrets.SITE_SECRET }}
+          SITE_COOKIE_SECURE: "true"
+          SITE_COOKIE_SAMESITE: "None"
+          CORS_ALLOWED_ORIGINS: "https://${{ github.repository_owner }}.github.io"
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO_SLUG: ${{ github.repository }}
+          FIREBASE_API_KEY: AIzaSyDDk-5RZaPuOtCd86aFhgXpMUNGaTtx5EQ
+        run: |
+          export PORT=7860
+          nohup python app.py > site.log 2>&1 &
+          sleep 4
+          ../cloudflared tunnel --url http://127.0.0.1:7860 > tunnel.log 2>&1 &
+          URL=""
+          for i in $(seq 1 12); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1)
+            [ -n "$URL" ] && break
+            sleep 3
+          done
+          if [ -z "$URL" ]; then
+            echo "Cloudflared unavailable (429?) — falling back to localhost.run"
+            pkill -f 'cloudflared tunnel' || true
+            ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+                -R estral2122:80:localhost:7860 ssh.localhost.run > tunnel.log 2>&1 &
+            for i in $(seq 1 15); do
+              URL=$(grep -oE 'https://[a-zA-Z0-9.-]+' tunnel.log | grep -E 'estral2122\.(lhr\.life|localhost\.run|loca\.lt)' | head -1)
+              [ -n "$URL" ] && break
+              sleep 4
+            done
+          fi
+          echo "===== PUBLIC URL ====="
+          echo "$URL" | tee public_url.txt
+          echo "======================"
+          cat tunnel.log
+          cat site.log
+          [ -n "$URL" ] || { echo "No tunnel URL"; exit 1; }
+
+      - name: Publish public URL
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          URL=$(cat console/public_url.txt 2>/dev/null || true)
+          if [ -z "$URL" ]; then
+            echo "No tunnel URL — keeping the previous SITE_URL.txt"
+            exit 1
+          fi
+          echo "$URL" > SITE_URL.txt
+          git config user.name "matino-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add SITE_URL.txt
+          git commit -m "Publish site URL [skip ci]" || true
+          git fetch origin main || true
+          git -c rebase.autoStash=true rebase origin/main || true
+          git push || true
+          echo "PUBLIC SITE URL: $URL"
+          # Keep the console alive: restarts this workflow before the
+          # Cloudflare quick tunnel expires (~5h), so the stable Pages URL
+          # always finds a fresh tunnel published in SITE_URL.txt.
+          sleep 14400
+          gh workflow run 432209517 --repo "$GITHUB_REPOSITORY" --ref main || true
