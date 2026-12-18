@@ -71,7 +71,6 @@ app.config.update(
     MAX_CONTENT_LENGTH=32 * 1024 * 1024,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=2),
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SITE_COOKIE_SECURE", "").lower() == "true",
     SESSION_COOKIE_SAMESITE=os.environ.get("SITE_COOKIE_SAMESITE", "Lax"),
 )
